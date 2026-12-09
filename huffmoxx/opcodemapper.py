@@ -1,0 +1,404 @@
+import heapq
+import pprint
+import textwrap
+
+class ISABuilder:
+    def __init__(self, opcodes, operand_sizes, instruction_width=16, frequencies=None):
+        self.opcodes = opcodes
+        self.operand_sizes = operand_sizes
+        self.width = instruction_width
+        self.frequencies = frequencies or {}
+        
+        # Output dictionaries
+        self.opcode_definitions = {}
+        self.opcode_map = {}       # Instruction types (Reg/_BF syntax)
+        self.emitted_opcodes = {}  # Original format with resolved opcodes
+        
+        self._build()
+
+    def _calculate_payload(self, operands):
+        return sum(self.operand_sizes[op] for op in operands)
+
+    def _build_huffman_tree(self, freq_dict):
+        heap = [[freq, i, [m]] for i, (m, freq) in enumerate(freq_dict.items())]
+        heapq.heapify(heap)
+        code_lengths = {}
+        
+        while len(heap) > 1:
+            lo = heapq.heappop(heap)
+            hi = heapq.heappop(heap)
+            for m in lo[2]: code_lengths[m] = code_lengths.get(m, 0) + 1
+            for m in hi[2]: code_lengths[m] = code_lengths.get(m, 0) + 1
+            heapq.heappush(heap, [lo[0] + hi[0], lo[1], lo[2] + hi[2]])
+        return code_lengths
+
+    def _generate_canonical_codes(self, code_lengths):
+        sorted_symbols = sorted(code_lengths.keys(), key=lambda x: (code_lengths[x], x))
+        codes = {}
+        code = 0
+        prev_length = code_lengths[sorted_symbols[0]]
+        
+        for symbol in sorted_symbols:
+            length = code_lengths[symbol]
+            code <<= (length - prev_length)
+            codes[symbol] = (code, length) # Store as (integer_value, bit_length)
+            code += 1
+            prev_length = length
+        return codes
+
+    def _calculate_bitfields(self, opcode_len, operands):
+        """Calculates the high/low bit indices for the _BF syntax."""
+        fields = []
+        current_bit = self.width - 1
+        
+        # 1. Opcode field
+        op_low = self.width - opcode_len
+        fields.append(("_op_", current_bit, op_low))
+        current_bit = op_low - 1
+        
+        # 2. Operand fields
+        for op_name in operands:
+            size = self.operand_sizes[op_name]
+            low = current_bit - size + 1
+            fields.append((op_name, current_bit, low))
+            current_bit = low - 1
+            
+        # 3. Reserved field (if any space is left)
+        if current_bit >= 0:
+            fields.append(("_reserved", current_bit, 0))
+            
+        return fields
+
+    def _build(self):
+        # 1. Resolve frequencies (fallback to payload heuristic if missing)
+        if not self.frequencies:
+            max_payload = max(self._calculate_payload(info["operands"]) for info in self.opcodes.values())
+            freqs = {m: (max_payload - self._calculate_payload(info["operands"]) + 1) * 10 
+                     for m, info in self.opcodes.items()}
+        else:
+            freqs = self.frequencies
+
+        # 2. Generate Prefix Codes
+        code_lengths = self._build_huffman_tree(freqs)
+        canonical_codes = self._generate_canonical_codes(code_lengths)
+        
+        # 3. Process Instructions and Build Outputs
+        formats_processed = {}
+        
+        for mnemonic, info in self.opcodes.items():
+            operands = info["operands"]
+            payload_len = self._calculate_payload(operands)
+            op_val, op_len = canonical_codes[mnemonic]
+            
+            total_len = op_len + payload_len
+            if total_len > self.width:
+                raise ValueError(f"Instruction {mnemonic} exceeds {self.width}-bit width! "
+                                 f"(Opcode: {op_len}, Payload: {payload_len})")
+
+            # Output 1: Opcode Definitions
+            self.opcode_definitions[mnemonic] = {
+                "value": op_val,
+                "length": op_len,
+                "binary": f"{op_val:0{op_len}b}"
+            }
+            
+            # Output 3: Emitted Opcodes (Original format + resolved opcode)
+            self.emitted_opcodes[mnemonic] = {
+                **info,
+                "opcode": op_val,
+                "opcode_bin": f"{op_val:0{op_len}b}"
+            }
+            
+            # Output 2: Instruction Types (Grouped by format)
+            fmt = info.get("format", f"FMT_{mnemonic}")
+            if fmt not in formats_processed:
+                fields = self._calculate_bitfields(op_len, operands)
+                formats_processed[fmt] = {
+                    "width": self.width,
+                    "fields": fields,
+                    "flags": "Reg.VOLATILE"
+                }
+
+        # Format the OPCODE_MAP dictionary
+        self.opcode_map = formats_processed
+
+    def dump_to_file(self, filepath):
+        """Dumps the generated ISA definitions into a valid, importable Python file."""
+        with open(filepath, 'w') as f:
+            f.write("# Auto-generated ISA Definitions\n")
+            f.write("# Generated by ISABuilder\n\n")
+            
+            # Write helper classes so the file is standalone
+            f.write(textwrap.dedent("""\
+				from tinyrisc.aux import *
+            """))
+            
+            # 1. Dump OPCODE_DEFINITIONS
+            f.write("\nOPCODE_DEFINITIONS = ")
+            pprint.pprint(self.opcode_definitions, f, sort_dicts=False)
+            
+            # 2. Dump OPCODE_MAP (Custom formatting for _BF and Reg)
+            f.write("\n\nOPCODE_MAP = {\n")
+            for fmt, data in self.opcode_map.items():
+                f.write(f'    "{fmt}": Reg({data["width"]}, [\n')
+                for name, high, low in data["fields"]:
+                    f.write(f'        _BF("{name}", {high}, {low}),\n')
+                f.write(f'    ], flags={data["flags"]}),\n')
+            f.write("}\n")
+            
+            # 3. Dump EMITTED_OPCODES
+            f.write("\nEMITTED_OPCODES = ")
+            pprint.pprint(self.emitted_opcodes, f, sort_dicts=False)
+            
+        print(f"Successfully dumped ISA definitions to {filepath}")
+
+class AutoGroupedISABuilder(ISABuilder):
+    """
+    Automatically groups instructions by their operand signature AND opcode length.
+    This ensures that instructions with different opcode lengths (which would have
+    misaligned bitfields) are never grouped into the same hardware format.
+    """
+    
+    # Semantic mapping for the first group of a given operand signature
+    OPERANDS_TO_LETTER = {
+        ("rd", "rs"): "A",             # ALU Register
+        ("rd", "rs", "offset"): "M",   # Memory
+        ("disp",): "J",                # Jump/Branch
+        ("rd", "imm"): "I",            # Immediate
+        ("rd",): "R",                  # System Register
+        ("imm",): "S",                 # System Immediate
+        ("rd", "disp"): "L",           # PC-relative Load
+        (): "C",                       # Control
+    }
+
+    def _build(self):
+        # 1. Run Huffman logic first to determine opcode lengths
+        if not self.frequencies:
+            max_payload = max(self._calculate_payload(info["operands"]) for info in self.opcodes.values())
+            freqs = {m: (max_payload - self._calculate_payload(info["operands"]) + 1) * 10 
+                     for m, info in self.opcodes.items()}
+        else:
+            freqs = self.frequencies
+
+        code_lengths = self._build_huffman_tree(freqs)
+        canonical_codes = self._generate_canonical_codes(code_lengths)
+        
+        # 2. Group by (operands, opcode_length)
+        group_map = {}
+        used_letters = set()
+        
+        def get_next_letter():
+            for i in range(26):
+                c = chr(ord('A') + i)
+                if c not in used_letters:
+                    used_letters.add(c)
+                    return c
+            for i in range(26):
+                c = chr(ord('a') + i)
+                if c not in used_letters:
+                    used_letters.add(c)
+                    return c
+            return "?"
+
+        for mnemonic, info in self.opcodes.items():
+            op_tuple = tuple(info["operands"])
+            _, op_len = canonical_codes[mnemonic]
+            
+            # The crucial fix: The group key includes the opcode length!
+            group_key = (op_tuple, op_len)
+            
+            if group_key not in group_map:
+                # Try semantic letter first (e.g., 'J' for jumps)
+                base_letter = self.OPERANDS_TO_LETTER.get(op_tuple)
+                if base_letter and base_letter not in used_letters:
+                    letter = base_letter
+                else:
+                    # If the semantic letter is taken by a different opcode length, 
+                    # fall back to the next available letter.
+                    letter = get_next_letter()
+                    
+                used_letters.add(letter)
+                group_map[group_key] = letter
+                
+            # Inject the format key so the parent class uses it
+            info["format"] = group_map[group_key]
+            
+        # 3. Let the parent class do the heavy lifting (bitfields, file dumping prep)
+        # The parent will recalculate Huffman (yielding the exact same results), 
+        # and then use our injected "format" keys to build perfectly aligned bitfields.
+        super()._build()
+
+from collections import defaultdict
+
+class LayoutGroupedISABuilder(AutoGroupedISABuilder):
+    """
+    Groups instructions by BIT LAYOUT: (opcode bit length, operand signature).
+
+    Two instructions share an OPCODE_MAP entry only if their _op_ field and
+    every operand field land on identical bit positions.
+    """
+
+    LETTER_POOL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+
+    # Signatures that are physically the same layout under a different name.
+    SIGNATURE_ALIASES = {("rs",): ("rd",)}          # CALL/JR join PUSH/POP
+
+    # Restores the VOLATILE flag the letter-renaming destroyed.
+    VOLATILE_SIGNATURES = {("rd", "rs"), ("rd", "imm")}
+
+    def __init__(self, *args, **kwargs):
+        self.groups = {}        # letter -> metadata
+        self._letter_of = {}    # mnemonic -> letter
+        super().__init__(*args, **kwargs)   # ISABuilder.__init__ calls _build()
+
+    # ---------------------------------------------------------------- helpers
+
+    def _resolve_frequencies(self):
+        """Same policy as the base class, but materialised for ALL mnemonics."""
+        if self.frequencies:
+            return {m: self.frequencies.get(m, 1) for m in self.opcodes}
+        payloads = {m: self._calculate_payload(i["operands"])
+                    for m, i in self.opcodes.items()}
+        hi = max(payloads.values(), default=0)
+        return {m: (hi - p + 1) * 10 for m, p in payloads.items()}
+
+    def _canonical_signature(self, operands):
+        sig = tuple(operands)
+        return self.SIGNATURE_ALIASES.get(sig, sig)
+
+    def _layout_key(self, mnemonic, op_len):
+        sig = self._canonical_signature(self.opcodes[mnemonic]["operands"])
+        sizes = tuple(self.operand_sizes[o] for o in sig)
+        return (op_len, sig, sizes)
+
+    # ------------------------------------------------------- overridden hooks
+
+    def _calculate_bitfields(self, opcode_len, operands):
+        """Emit canonical field names so aliased members agree with the group."""
+        sig = self._canonical_signature(operands)
+        return super()._calculate_bitfields(opcode_len, list(sig))
+
+    def _build(self):
+        # --- pass 1: we need the code lengths BEFORE we can group ------------
+        freqs = self._resolve_frequencies()
+        if len(self.opcodes) == 1:
+            lengths = {next(iter(self.opcodes)): 1}
+        else:
+            lengths = self._build_huffman_tree(freqs)
+        codes = self._generate_canonical_codes(lengths)
+
+        buckets = defaultdict(list)
+        for m in self.opcodes:
+            _, op_len = codes[m]
+            buckets[self._layout_key(m, op_len)].append(m)
+
+        # --- assign one letter per distinct layout ---------------------------
+        by_sig = defaultdict(list)
+        for key in buckets:
+            by_sig[key[1]].append(key)
+
+        reserved = {self.OPERANDS_TO_LETTER[s]
+                    for s in by_sig if s in self.OPERANDS_TO_LETTER}
+        used, letters = set(), {}
+
+        def pick(prefer=None):
+            if prefer and prefer not in used:
+                return prefer
+            for c in self.LETTER_POOL:
+                if c not in used and (c not in reserved or c == prefer):
+                    return c
+            raise RuntimeError("single-character identifier pool exhausted")
+
+        for sig, keys in by_sig.items():
+            # Most frequent variant keeps the semantic letter ("J" for jumps);
+            # rarer opcode-length variants get the next free character.
+            variants = sorted(keys, key=lambda k: (-sum(freqs[m] for m in buckets[k]), k[0]))
+            prefer = self.OPERANDS_TO_LETTER.get(sig)
+            for i, key in enumerate(variants):
+                letter = pick(prefer if i == 0 else None)
+                used.add(letter)
+                letters[key] = letter
+
+        # --- pass 2: inject formats, then run the base emitter ---------------
+        for key, letter in letters.items():
+            for m in buckets[key]:
+                self.opcodes[m]["format"] = letter
+                self._letter_of[m] = letter
+
+        self.frequencies = freqs        # freeze: pass 2 must reproduce pass 1
+        ISABuilder._build(self)         # NOTE: skips AutoGrouped's operand-only grouping
+
+        # --- metadata + flag repair -----------------------------------------
+        for key, letter in letters.items():
+            op_len, sig, _ = key
+            entry = self.opcode_map[letter]
+            entry["op_len"] = op_len
+            entry["operands"] = list(sig)
+            entry["members"] = sorted(buckets[key])
+            if sig in self.VOLATILE_SIGNATURES:
+                entry["flags"] = "Reg.VOLATILE"
+            self.groups[letter] = entry
+
+        for m, info in self.emitted_opcodes.items():
+            info["opcode_len"] = lengths[m]
+
+        self._validate(letters, buckets, codes)
+
+    def _validate(self, letters, buckets, codes):
+        """Every member must match its group's layout exactly."""
+        for key, letter in letters.items():
+            op_len, sig, _ = key
+            for m in buckets[key]:
+                assert codes[m][1] == op_len, f"{m}: opcode length drifted"
+                assert self._canonical_signature(self.opcodes[m]["operands"]) == sig
+                assert op_len + self._calculate_payload(self.opcodes[m]["operands"]) <= self.width
+
+    # ------------------------------------------------------------ diagnostics
+
+    def report(self):
+        print(f"{'ID':<3} {'op':<3} {'payload':<8} {'slack':<6} operands / members")
+        for letter, g in sorted(self.groups.items(), key=lambda kv: (kv[1]["op_len"], kv[0])):
+            payload = sum(self.operand_sizes[o] for o in g["operands"])
+            slack = self.width - g["op_len"] - payload
+            print(f"{letter:<3} {g['op_len']:<3} {payload:<8} {slack:<6} "
+                  f"{g['operands']}  {', '.join(g['members'])}")
+
+# ==========================================
+# Example Usage
+# ==========================================
+if __name__ == "__main__":
+    # 1. Your logical instruction definitions
+    OPCODES = {
+        "ADD":   { "operands": ["rd", "rs"]},
+        "SUB":   { "operands": ["rd", "rs"]},
+        "LOAD":  { "operands": ["rd", "rs", "offset"]},
+        "STORE": { "operands": ["rd", "rs", "offset"]},
+        "JMP":   { "operands": ["disp"]},
+        "ADDI":  { "operands": ["rd", "imm"]},
+        "MOV":   { "operands": ["rd", "imm"]},
+        "PUSH":  {"operands": ["rd"]},
+        "HALT":  {"operands": []},
+        "NOP":   {"operands": []},
+    }
+
+    # 2. Operand bit sizes
+    OPERAND_SIZES = {
+        "rd": 3,      # 8 registers
+        "rs": 3,      # 8 registers
+        "imm": 5,     # 5-bit immediate
+        "disp": 8,    # 8-bit displacement
+        "offset": 5,  # 5-bit memory offset
+    }
+
+    # 3. Frequencies
+    FREQS = {
+        "MOV": 150, "ADD": 120, "LOAD": 110, "ADDI": 90, 
+        "SUB": 80,  "STORE": 70, "PUSH": 40, "JMP": 30, 
+        "NOP": 20,  "HALT": 5
+    }
+
+    # Build the ISA (Targeting 16-bit width)
+    isa = AutoGroupedISABuilder(OPCODES, OPERAND_SIZES, instruction_width=16, frequencies=FREQS)
+    
+    # Dump to file
+    isa.dump_to_file("generated_isa.py")

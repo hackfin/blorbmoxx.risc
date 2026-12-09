@@ -5,44 +5,6 @@
 from .opcodes import OPCODE_MAP
 
 # ------------------------------------------
-# 1. Declarative Opcode Table
-# ------------------------------------------
-# Each opcode is defined with:
-#	- format: which Reg layout to use ("R", "I", "J", "X")
-#	- mnemonic: assembly name
-#	- operands: list of operand types
-#		"rd", "rs"	 -> register (R0-R7)
-#		"imm9"		 -> 9-bit signed immediate
-#		"imm12"		 -> 12-bit signed immediate (PC-relative)
-#		"label"		 -> PC-relative label (auto-resolved)
-#		"func"		 -> 6-bit function code (for R-type)
-
-# ------------------------------------------
-# 1. Enhanced Opcode Table with Embedded Values
-# ------------------------------------------
-OPCODES = {
-	"NOP":	  {"format": "R", "opcode": 0x0, "operands": []},
-	"MOV":	  {"format": "I", "opcode": 0x1, "operands": ["rd", "imm9"]},
-	"LOAD":   {"format": "I", "opcode": 0x2, "operands": ["rd", "rs", "imm9"]},
-	"STORE":  {"format": "R", "opcode": 0x3, "operands": ["rd", "rs", "func"]},
-	"ADD":	  {"format": "R", "opcode": 0x4, "operands": ["rd", "rs"]},
-	"SUB":	  {"format": "R", "opcode": 0x5, "operands": ["rd", "rs"]},
-	"AND":	  {"format": "R", "opcode": 0x6, "operands": ["rd", "rs"]},
-	"OR":	  {"format": "R", "opcode": 0x7, "operands": ["rd", "rs"]},
-	"LDR":	  {"format": "I", "opcode": 0x8, "operands": ["rd", "imm9"]},
-	"JMP":	  {"format": "J", "opcode": 0x9, "operands": ["label"]},
-	"JZ":	  {"format": "J", "opcode": 0xA, "operands": ["label"]},
-	"JNZ":	  {"format": "J", "opcode": 0xB, "operands": ["label"]},
-	"PUSH":   {"format": "I", "opcode": 0xC, "operands": ["rs"]},
-	"POP":	  {"format": "I", "opcode": 0xD, "operands": ["rd"]},
-	"CALL":   {"format": "J", "opcode": 0xE, "operands": ["label"]},
-	"EVT":	  {"format": "X", "opcode": 0xF, "operands": ["evt", "imm"]},
-}
-
-# Reverse lookup: opcode value -> mnemonic
-OPCODE_TO_MNEMONIC = {v["opcode"]: k for k, v in OPCODES.items()}
-
-# ------------------------------------------
 # 2. Macro Definitions
 # ------------------------------------------
 MACROS = {
@@ -72,7 +34,7 @@ class AssemblerError(Exception):
 	pass
 
 class Assembler:
-	def __init__(self):
+	def __init__(self, OPCODES):
 		self.opcodes = OPCODES
 	
 	def _parse_reg(self, tok, ctx):
@@ -213,9 +175,8 @@ class Assembler:
 class ExtendedAssembler(Assembler):
 	"""Assembler with .word/.byte directives, literal pool, macros, and disassembler."""
 	
-	def __init__(self):
-		super().__init__()
-		self.opcodes = OPCODES
+	def __init__(self, OPCODES):
+		super().__init__(OPCODES)
 		self.macros = MACROS
 		self.literals = {}	# value -> pc
 		self.literal_refs = []	# [(instruction_pc, value)]
@@ -368,11 +329,31 @@ class ExtendedAssembler(Assembler):
 				kwargs["imm"] = self._parse_imm(operand, ctx, 8)
 		
 		return reg.compose(**kwargs).evaluate()
-	
+
 	def disassemble(self, word, pc=None):
 		"""Disassemble a 16-bit instruction word."""
-		# Extract opcode to determine format
 		opcode_val = (word >> 12) & 0xF
+
+		OPCODE_TO_MNEMONIC = {v["opcode"]: k for k, v in self.opcodes.items()}
+		
+		# Special handling for OP_ALU (need to check func field)
+		if opcode_val == OP_ALU:
+			func_val = word & 0x3F
+			func_names = {ALU_ADD: "ADD", ALU_SUB: "SUB", ALU_AND: "AND", ALU_OR: "OR"}
+			mnemonic = func_names.get(func_val, f"ALU(func={func_val})")
+			rd = (word >> 9) & 0x7
+			rs = (word >> 6) & 0x7
+			return f"{mnemonic} R{rd}, R{rs}"
+		
+		# Special handling for OP_EVT
+		if opcode_val == OP_EVT:
+			evt_val = (word >> 8) & 0xF
+			imm_val = word & 0xFF
+			evt_names = {EVT_HALT: "HALT"}
+			mnemonic = evt_names.get(evt_val, f"EVT(evt={evt_val})")
+			if evt_val == EVT_HALT:
+				return "HALT"
+			return f"{mnemonic} {imm_val}"
 		
 		if opcode_val not in OPCODE_TO_MNEMONIC:
 			return f"UNKNOWN (opcode={opcode_val})"
@@ -382,7 +363,7 @@ class ExtendedAssembler(Assembler):
 		fmt = spec["format"]
 		reg = OPCODE_MAP[fmt]
 		
-		# Extract all fields
+		# Extract fields
 		fields = {}
 		for bf_name, bf in reg.bfmap.items():
 			fields[bf_name] = bf.extract(word)
@@ -398,9 +379,8 @@ class ExtendedAssembler(Assembler):
 				operand_strs.append(f"R{fields['rs']}")
 			elif op_type == "imm9":
 				operand_strs.append(str(fields["imm9"]))
-			elif op_type == "imm12":
+			elif op_type == "label":
 				if pc is not None:
-					# Show as PC-relative target
 					target = pc + 1 + fields["imm12"]
 					operand_strs.append(f"0x{target:04X}")
 				else:
@@ -422,25 +402,54 @@ class ExtendedAssembler(Assembler):
 			lines.append(f"0x{pc:04X}: 0x{word:04X}  {disasm}")
 		return "\n".join(lines)
 
-# ------------------------------------------
-# 3. Auto-generated encoder functions
-# ------------------------------------------
-# These are thin wrappers around the assembler, for convenience
-# when building programs programmatically (without parsing text).
 
-def enc_mov(rd, imm):
-	return OPCODE_MAP["I"].compose(op=OP_MOV, rd=rd, imm9=imm).evaluate()
+# Microcoding auxiliaries:
 
-def enc_ldr(rd, rs, offset):
-	return OPCODE_MAP["R"].compose(op=OP_LDR, rd=rd, rs=rs, func=offset).evaluate()
+def enc_alu(func, rd, rs):
+    """ALU operation: rd = rd op rs (func selects operation)"""
+    return OPCODE_MAP["R"].compose(op=OP_ALU, rd=rd, rs=rs, func=func).evaluate()
 
 def enc_add(rd, rs):
-	return OPCODE_MAP["R"].compose(op=OP_ADD, rd=rd, rs=rs).evaluate()
+    return enc_alu(ALU_ADD, rd, rs)
 
-def enc_store(rd, rs, imm=0):
-	return OPCODE_MAP["R"].compose(op=OP_STORE, rd=rd, rs=rs, func=imm).evaluate()
+def enc_sub(rd, rs):
+    return enc_alu(ALU_SUB, rd, rs)
+
+def enc_and(rd, rs):
+    return enc_alu(ALU_AND, rd, rs)
+
+def enc_or(rd, rs):
+    return enc_alu(ALU_OR, rd, rs)
+
+def enc_jlt(offset):
+    """JLT offset - Jump if less than (signed comparison)"""
+    return OPCODE_MAP["J"].compose(op=OP_JLT, imm12=offset).evaluate()
+
+def enc_jle(offset):
+    """JLE offset - Jump if less than or equal"""
+    return OPCODE_MAP["J"].compose(op=OP_JLE, imm12=offset).evaluate()
+
+def enc_jgt(offset):
+    """JGT offset - Jump if greater than"""
+    return OPCODE_MAP["J"].compose(op=OP_JGT, imm12=offset).evaluate()
+
+def enc_jge(offset):
+    """JGE offset - Jump if greater than or equal"""
+    return OPCODE_MAP["J"].compose(op=OP_JGE, imm12=offset).evaluate()
 
 def enc_halt():
-	return OPCODE_MAP["X"].compose(op=OP_EVT, evt=0, imm=0).evaluate()
+    """HALT - Stop execution"""
+    return OPCODE_MAP["X"].compose(op=OP_EVT, evt=EVT_HALT, imm=0).evaluate()
 
+def enc_mov(rd, imm):
+	"""MOV Rd, imm9 - Load sign-extended 9-bit immediate"""
+	return OPCODE_MAP["I"].compose(op = OP_MOV, rd = rd, imm9 = imm).evaluate()
+
+def enc_ldr(rd, offset):
+	"""LDR Rd, [PC+offset] - Load 32-bit literal from PC-relative word address"""
+	return OPCODE_MAP["I"].compose(op = OP_LDR, rd = rd, imm9 = offset).evaluate()
+
+def enc_store(rd, rs, imm=0):
+	"""STORE [Rd+imm], Rs - DMEM[Rd+imm] = Rs"""
+	return OPCODE_MAP["R"].compose(op = OP_STORE, rd = rd, rs = rs, func = imm).evaluate()
 

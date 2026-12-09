@@ -11,3 +11,11 @@
 3. After startup, run the above git checkout in a cell (or the shell without leading '!')
 
 4. Enter the checked out folder, open notebook, run cells, watch, modify, experiment
+
+
+---
+
+# Developer stuff
+
+## Tests:
+  * `test_isa_asm.py`: Assembler/disassembler tests

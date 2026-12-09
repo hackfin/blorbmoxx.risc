@@ -6,89 +6,168 @@
 # I-type: [15:12] op | [11:9] rd | [8:0] imm9 (signed)
 # J-type: [15:12] op | [11:0] imm12 (signed, PC-relative)
 
-from cyrite.library.soc import *
+from .aux import Reg, _BF
 
-OP_NOP	 = 0x0
-OP_MOV	 = 0x1	# I-type: rd = sign_extend(imm9)
-OP_LOAD  = 0x2	# I-type: rd = DMEM[rs + imm9]
-OP_STORE = 0x3	# I-type: DMEM[rd + imm9] = rs
-OP_ADD	 = 0x4	# R-type: rd = rd + rs
-OP_SUB	 = 0x5	# R-type: rd = rd - rs
-OP_AND	 = 0x6	# R-type
-OP_OR	 = 0x7	# R-type
-OP_LDR	 = 0x8	# I-type: rd = IMEM[PC + imm12] (32-bit literal load)
-OP_JMP	 = 0x9	# J-type: PC = PC + imm12
-OP_JZ	 = 0xA	# J-type: if Z, PC = PC + imm12
-OP_JNZ	 = 0xB	# J-type: if !Z, PC = PC + imm12
-OP_PUSH  = 0xC	# I-type: push rs to stack
-OP_POP	 = 0xD	# I-type: pop rd from stack
-OP_CALL  = 0xE	# J-type: push PC, PC = PC + imm12
-OP_EVT	 = 0xF
+# ==========================================
+# Revised ISA with Comparison Branches
+# ==========================================
 
+OP_EVT   = 0x0 #
+OP_MOV   = 0x1
+OP_LOAD  = 0x2
+OP_STORE = 0x3
+OP_ALU   = 0x4  # Consolidated: ADD/SUB/AND/OR via func field
+OP_JLT   = 0x5  # New: J-type
+OP_JLE   = 0x6  # New: J-type
+OP_JGT   = 0x7  # New: J-type
+OP_LDR   = 0x8
+OP_JMP   = 0x9
+OP_JZ    = 0xA
+OP_JNZ   = 0xB
+OP_JGE   = 0xC  # New: J-type (moved PUSH to I-type func field)
+OP_PUSH  = 0xD  # I-type
+OP_POP   = 0xE  # I-type
+OP_CST   = 0xF  # Custom ( Free)
+
+MOVR = 0x00
+
+# ALU function codes (for OP_ALU)
+ALU_ADD = 0x0
+ALU_SUB = 0x1
+ALU_AND = 0x2
+ALU_OR  = 0x3
+ALU_XOR  = 0x4
+ALU_CMP  = 0x5
+ALU_ADDI  = 0x6
+ALU_SUBI  = 0x7
+ALU_MOV  = 0x8
+ALU_NOT  = 0x9
+ALU_NEG  = 0xa
+ALU_SHLI  = 0xb
+ALU_SHRI  = 0xc
+ALU_ASRI  = 0xd
+
+# EVT codes (for OP_EVT)
+EVT_HALT = 0x0
+EVT_CALL = 0x1
+EVT_CALLR = 0x2
+EVT_RET = 0x3
+EVT_JR = 0x4
+EVT_MOVSP = 0x5
+EVT_ADDSP = 0x6
+# Future: EVT_TRAP, EVT_SYSCALL, etc.
 
 # The opcode map defines the available command types
 #
 
-class _BF(BF):
-	def extract(self, s):
-		if isinstance(s, int):
-			return self.extract_from(s)
-		else:
-			return s[self.as_slice()]
+N = 16
+
 
 OPCODE_MAP = {
-	"R" :  Reg(16, [
-		_BF("op", 15, 12),
+	"R" :  Reg(N, [
+		_BF("_op_", 15, 12),
 		_BF("rd", 11, 9),
 		_BF("rs", 8, 6),
 		_BF("func", 5, 0)
-		], 
+		], flags = Reg.VOLATILE
 	),
 
-	"I" :  Reg(16, [
-		_BF("op", 15, 12),
+	"I" :  Reg(N, [
+		_BF("_op_", 15, 12),
 		_BF("rd", 11, 9),
 		_BF("imm9", 8, 0),
-		], 
+		], flags = Reg.VOLATILE
 	),
 
-	"J" :  Reg(16, [
-		_BF("op", 15, 12),
+	"J" :  Reg(N, [
+		_BF("_op_", 15, 12),
 		_BF("imm12", 11, 0),
-		], 
+		], flags = Reg.VOLATILE
 	),
 
-	"X" :  Reg(16, [
-		_BF("op", 15, 12),
+	"X" :  Reg(N, [
+		_BF("_op_", 15, 12),
 		_BF("evt", 11, 8),
 		_BF("imm", 7, 0),
-		], 
+		], flags = Reg.VOLATILE
 	),
 
+	'XR' : Reg(N, [
+		_BF("_op_", 15, 12),
+		_BF("evt", 11, 8),
+		_BF("rr", 2, 0),   # bits 7:3 reserved = 0
+		], flags = Reg.VOLATILE
+	)
 }
 
 
 # Supply some auxiliary functions
 
+# Note: Opcode helpers for automated ICE moved to assembler module
 
-def enc_mov(rd, imm):
-	"""MOV Rd, imm9 - Load sign-extended 9-bit immediate"""
-	return OPCODE_MAP["I"].compose(op = OP_MOV, rd = rd, imm9 = imm).evaluate()
 
-def enc_ldr(rd, offset):
-	"""LDR Rd, [PC+offset] - Load 32-bit literal from PC-relative word address"""
-	return OPCODE_MAP["I"].compose(op = OP_LDR, rd = rd, imm9 = offset).evaluate()
+# 1. Declarative Opcode Table
+# ------------------------------------------
+# Each opcode is defined with:
+#	- format: which Reg layout to use ("R", "I", "J", "X")
+#	- mnemonic: assembly name
+#	- operands: list of operand types
+#		"rd", "rs"	 -> register (R0-R7)
+#		"imm9"		 -> 9-bit signed immediate
+#		"imm12"		 -> 12-bit signed immediate (PC-relative)
+#		"label"		 -> PC-relative label (auto-resolved)
+#		"func"		 -> 6-bit function code (for R-type)
 
-def enc_add(rd, rs):
-	"""ADD Rd, Rs - Rd = Rd + Rs (accumulate)"""
-	return OPCODE_MAP["R"].compose(op = OP_ADD, rd = rd, rs = rs).evaluate()
+# ------------------------------------------
+# 1. Enhanced Opcode Table with Embedded Values
+# ------------------------------------------
+OPCODES = {
+    # "NOP":    {"format": "R", "opcode": OP_NOP, "operands": []},
+    "MOV":    {"format": "I", "opcode": OP_MOV, "operands": ["rd", "imm9"]},
+    # "LOAD":   {"format": "R", "opcode": OP_LOAD, "operands": ["rd", "rs", "func"]},
+    # "STORE":  {"format": "R", "opcode": OP_STORE, "operands": ["rd", "rs", "func"]},
+    "ADD":    {"format": "R", "opcode": OP_ALU, "operands": ["rd", "rs"], "func": ALU_ADD},
+    "SUB":    {"format": "R", "opcode": OP_ALU, "operands": ["rd", "rs"], "func": ALU_SUB},
+    "AND":    {"format": "R", "opcode": OP_ALU, "operands": ["rd", "rs"], "func": ALU_AND},
+    "OR":     {"format": "R", "opcode": OP_ALU, "operands": ["rd", "rs"], "func": ALU_OR},
+    "CMP":    {"format": "R", "opcode": OP_ALU, "operands": ["rd", "rs"], "func": ALU_CMP},
 
-def enc_store(rd, rs, imm=0):
-	"""STORE [Rd+imm], Rs - DMEM[Rd+imm] = Rs"""
-	return OPCODE_MAP["R"].compose(op = OP_STORE, rd = rd, rs = rs, func = imm).evaluate()
+	"ADDI":   {"format": "R", "opcode": OP_ALU, "operands": ["rd", "pow2"],  "func": ALU_ADDI},
+	"SUBI":   {"format": "R", "opcode": OP_ALU, "operands": ["rd", "pow2"],  "func": ALU_SUBI},
+	"MOVR":   {"format": "R", "opcode": OP_ALU, "operands": ["rd", "rs"],    "func": ALU_MOV},
+	"XOR":    {"format": "R", "opcode": OP_ALU, "operands": ["rd", "rs"],    "func": ALU_XOR},
+	"NOT":    {"format": "R", "opcode": OP_ALU, "operands": ["rd", "rs"],    "func": ALU_NOT},
+	"NEG":    {"format": "R", "opcode": OP_ALU, "operands": ["rd", "rs"],    "func": ALU_NEG},
+	"SHLI":   {"format": "R", "opcode": OP_ALU, "operands": ["rd", "shamt"], "func": ALU_SHLI},
+	"SHRI":   {"format": "R", "opcode": OP_ALU, "operands": ["rd", "shamt"], "func": ALU_SHRI},
+	"ASRI":   {"format": "R", "opcode": OP_ALU, "operands": ["rd", "shamt"], "func": ALU_ASRI},
 
-def enc_halt():
-	"""HALT - Stop execution"""
-	return OPCODE_MAP["X"].compose(op = OP_EVT, evt = 0, imm = 0).evaluate()
+    "ADDI":   {"format": "R", "opcode": OP_ALU, "operands": ["rd", "rs"], "func": ALU_ADDI},
+    "LDR":    {"format": "I", "opcode": OP_LDR, "operands": ["rd", "imm9"]},
+    "JMP":    {"format": "J", "opcode": OP_JMP, "operands": ["label"]},
+    "JZ":     {"format": "J", "opcode": OP_JZ, "operands": ["label"]},
+    "JNZ":    {"format": "J", "opcode": OP_JNZ, "operands": ["label"]},
+    "JLT":    {"format": "J", "opcode": OP_JLT, "operands": ["label"]},
+    "JLE":    {"format": "J", "opcode": OP_JLE, "operands": ["label"]},
+    "JGT":    {"format": "J", "opcode": OP_JGT, "operands": ["label"]},
+    "JGE":    {"format": "J", "opcode": OP_JGE, "operands": ["label"]},
+	"PUSH":   {"format": "I", "opcode": OP_PUSH, "operands": ["rd"]},   # pushes the value of rd
+	"POP":    {"format": "I", "opcode": OP_POP,  "operands": ["rd"]},
+}
+
+
+OPCODES.update({
+#    optional
+#    "CALL":  {"format": "J",  "opcode": OP_EVT, "evt": EVT_CALL,  "operands": ["label"]},
+
+    "HALT":  {"format": "X",  "opcode": OP_EVT, "evt": EVT_HALT,  "operands": ["label8"]},
+    "CALL":  {"format": "X",  "opcode": OP_EVT, "evt": EVT_CALL,  "operands": ["label8"]},
+    "CALLR": {"format": "XR", "opcode": OP_EVT, "evt": EVT_CALLR, "operands": ["rr"]},
+    "RET":   {"format": "X",  "opcode": OP_EVT, "evt": EVT_RET,   "operands": []},
+    "JR":    {"format": "XR", "opcode": OP_EVT, "evt": EVT_JR,    "operands": ["rr"]},
+    "MOVSP": {"format": "XR", "opcode": OP_EVT, "evt": EVT_MOVSP, "operands": ["rr"]},
+    "ADDSP": {"format": "X",  "opcode": OP_EVT, "evt": EVT_ADDSP, "operands": ["imm8"]},
+})
+
 
 

@@ -178,6 +178,13 @@ def regfile(clk: ClkSignal, we: Signal,
     
     return instances()
 
+@container(CONTAINER_BULK)
+class Alu:
+	def __init__(self):
+		self.op	= Signal(intbv(0)[4:])
+		self.out = Signal(intbv(0)[32:])
+		self.z	= Signal(bool())
+
 class Dec:
 	def __init__(self):
 		g = lambda t, i : OPCODE_MAP[t].bfmap[i].size()
@@ -219,26 +226,27 @@ does some simple bitfield slicing"""
 # ==========================================
 @block
 def alu(op: Signal, a: Signal, b: Signal,
-		result: Signal.Output, zero: Signal.Output):
+		alu : Alu.Output):
 	"""32-bit ALU."""
-	r = result.clone()
+	r = alu.out.clone()
 	
 	@always_comb
 	def logic():
-		if op == OP_ADD:
+		if op == ALU_ADD:
 			r.next = a + b
-		elif op == OP_SUB:
+		elif op == ALU_SUB:
 			r.next = a - b
-		elif op == OP_AND:
+		elif op == ALU_AND:
 			r.next = a & b
-		elif op == OP_OR:
+		elif op == ALU_OR:
 			r.next = a | b
 		else:
 			r.next = a
 	
 	wires = [
-		zero.set(r == 0),
-		result.wireup(r),
+		alu.z.set(r == 0),
+		alu.lt.set(a.signed() < b.signed()),
+		alu.out.wireup(r),
 	]
 	return instances()
 
@@ -259,6 +267,7 @@ def blorbmoxx(clk: ClkSignal, reset: ResetSignal,
 	ir	  = Signal(intbv(0)[16:])
 	sp	  = Addr()
 	z	  = Signal(bool())
+	lt  = Signal(bool())
 	
 	# Decoded fields
 	dec = Dec()
@@ -286,9 +295,7 @@ def blorbmoxx(clk: ClkSignal, reset: ResetSignal,
 	reg_we = Signal(bool())
 	
 	# ALU signals
-	alu_op	= Signal(intbv(0)[4:])
-	alu_out = Signal(intbv(0)[32:])
-	alu_z	= Signal(bool())
+	salu = Alu()
 	
 	# Data memory signals
 	dm_addr = Addr()
@@ -304,8 +311,9 @@ def blorbmoxx(clk: ClkSignal, reset: ResetSignal,
 	wb_data = Signal(intbv(0)[32:])
 	
 	# Elaboration-time signal expressions
-	is_alu	= (opcode == OP_ADD) | (opcode == OP_SUB) | \
-			  (opcode == OP_AND) | (opcode == OP_OR)
+
+	is_alu	= (opcode == OP_ALU)
+	is_alu_wb = is_alu & (dec.func != ALU_CMP)
 	wb_alu	= is_alu | (opcode == OP_MOV) | (opcode == OP_LDR) | (opcode == OP_POP)
 	is_ld	= (opcode == OP_LOAD) | (opcode == OP_LDR) | (opcode == OP_POP)
 	is_wr	= (opcode == OP_STORE) | (opcode == OP_PUSH)
@@ -327,12 +335,12 @@ def blorbmoxx(clk: ClkSignal, reset: ResetSignal,
 	i_ram	= dmem(clk, dm_we, dm_addr, rs_val, dm_out)
 	i_regs	= regfile(clk, reg_we, rd, wb_data, rd, rd_val, rs, rs_val)
 	i_dec	= decoder(ir, dec)
-	i_alu	= alu(alu_op, rd_val, rs_val, alu_out, alu_z)
+	i_alu	= alu(alu_op, rd_val, rs_val, salu)
 	
 	# Operand muxes
 	@always_comb
 	def alu_mux():
-		alu_op.next = opcode
+		alu_op.next = dec.func
 	
 	@always_comb
 	def addr_mux():
@@ -352,7 +360,7 @@ def blorbmoxx(clk: ClkSignal, reset: ResetSignal,
 		elif opcode == OP_LOAD or opcode == OP_POP:
 			wb_data.next = dm_out
 		else:
-			wb_data.next = alu_out
+			wb_data.next = salu.out
 	
 	wires = [
 		reg_we.set(wb_exec | wb_mem),
@@ -382,8 +390,9 @@ def blorbmoxx(clk: ClkSignal, reset: ResetSignal,
 			state.next = S.EXEC
 		
 		elif state == S.EXEC:
-			if is_alu:
-				z.next	   = alu_z
+			if opcode == OP_ALU:
+				z.next	   = salu.z
+				lt.next	   = salu.lt
 				state.next = S.FETCH
 			elif opcode == OP_MOV:
 				state.next = S.FETCH
@@ -398,6 +407,22 @@ def blorbmoxx(clk: ClkSignal, reset: ResetSignal,
 				if z == True:
 					pc.next = pc + imm12
 				state.next = S.FETCH
+			elif opcode == OP_JLT:
+				if lt == True:
+					pc.next = pc + imm12
+				state.next = S_FETCH
+			elif opcode == OP_JLE:
+				if (lt | zero) == True:
+					pc.next = pc + imm12
+				state.next = S_FETCH
+			elif opcode == OP_JGT:
+				if lt == Flalse and zero == False:
+					pc.next = pc + imm12
+				state.next = S_FETCH
+			elif opcode == OP_JGE:
+				if lt == False:
+					pc.next = pc + imm12
+				state.next = S_FETCH
 			elif opcode == OP_JNZ:
 				if z == False:
 					pc.next = pc + imm12
