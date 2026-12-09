@@ -90,99 +90,102 @@ def _regfile(clk: ClkSignal, we: Signal,
 
 @block
 def regfile(clk: ClkSignal, we: Signal,
-            waddr: Signal, wdata: Signal,
-            raddr_a: Signal, rdata_a: Signal.Output,
-            raddr_b: Signal, rdata_b: Signal.Output):
-    """8 x 32-bit register file with explicit register declarations."""
-    
-    # Declare individual registers
-    r0 = Signal(intbv(0)[32:], name="r0")
-    r1 = Signal(intbv(0)[32:], name="r1")
-    r2 = Signal(intbv(0)[32:], name="r2")
-    r3 = Signal(intbv(0)[32:], name="r3")
-    r4 = Signal(intbv(0)[32:], name="r4")
-    r5 = Signal(intbv(0)[32:], name="r5")
-    r6 = Signal(intbv(0)[32:], name="r6")
-    r7 = Signal(intbv(0)[32:], name="r7")
-    
-    # Read mux signals (combinational)
-    rd_mux_a = Signal(intbv(0)[32:])
-    rd_mux_b = Signal(intbv(0)[32:])
-    
-    # Read mux A (combinational)
-    @always_comb
-    def read_mux_a():
-        if raddr_a == 0:
-            rd_mux_a.next = r0
-        elif raddr_a == 1:
-            rd_mux_a.next = r1
-        elif raddr_a == 2:
-            rd_mux_a.next = r2
-        elif raddr_a == 3:
-            rd_mux_a.next = r3
-        elif raddr_a == 4:
-            rd_mux_a.next = r4
-        elif raddr_a == 5:
-            rd_mux_a.next = r5
-        elif raddr_a == 6:
-            rd_mux_a.next = r6
-        else:
-            rd_mux_a.next = r7
-    
-    # Read mux B (combinational)
-    @always_comb
-    def read_mux_b():
-        if raddr_b == 0:
-            rd_mux_b.next = r0
-        elif raddr_b == 1:
-            rd_mux_b.next = r1
-        elif raddr_b == 2:
-            rd_mux_b.next = r2
-        elif raddr_b == 3:
-            rd_mux_b.next = r3
-        elif raddr_b == 4:
-            rd_mux_b.next = r4
-        elif raddr_b == 5:
-            rd_mux_b.next = r5
-        elif raddr_b == 6:
-            rd_mux_b.next = r6
-        else:
-            rd_mux_b.next = r7
-    
-    # Registered read outputs (1-cycle latency)
-    @always(clk.posedge)
-    def read_reg():
-        rdata_a.next = rd_mux_a
-        rdata_b.next = rd_mux_b
-    
-    # Write logic
-    @always(clk.posedge)
-    def write_logic():
-        if we:
-            if waddr == 0:
-                r0.next = wdata
-            elif waddr == 1:
-                r1.next = wdata
-            elif waddr == 2:
-                r2.next = wdata
-            elif waddr == 3:
-                r3.next = wdata
-            elif waddr == 4:
-                r4.next = wdata
-            elif waddr == 5:
-                r5.next = wdata
-            elif waddr == 6:
-                r6.next = wdata
-            elif waddr == 7:
-                r7.next = wdata
-    
-    return instances()
+			waddr: Signal, wdata: Signal,
+			raddr_a: Signal, rdata_a: Signal.Output,
+			raddr_b: Signal, rdata_b: Signal.Output):
+	"""8 x 32-bit register file with explicit register declarations."""
+	
+	# Declare individual registers
+	r0 = Signal(intbv(0)[32:], name="r0")
+	r1 = Signal(intbv(0)[32:], name="r1")
+	r2 = Signal(intbv(0)[32:], name="r2")
+	r3 = Signal(intbv(0)[32:], name="r3")
+	r4 = Signal(intbv(0)[32:], name="r4")
+	r5 = Signal(intbv(0)[32:], name="r5")
+	r6 = Signal(intbv(0)[32:], name="r6")
+	r7 = Signal(intbv(0)[32:], name="r7")
+	
+	# Read mux signals (combinational)
+	rd_mux_a = Signal(intbv(0)[32:])
+	rd_mux_b = Signal(intbv(0)[32:])
+	
+	# Read mux A (combinational)
+	@always_comb
+	def read_mux_a():
+		if raddr_a == 0:
+			rd_mux_a.next = r0
+		elif raddr_a == 1:
+			rd_mux_a.next = r1
+		elif raddr_a == 2:
+			rd_mux_a.next = r2
+		elif raddr_a == 3:
+			rd_mux_a.next = r3
+		elif raddr_a == 4:
+			rd_mux_a.next = r4
+		elif raddr_a == 5:
+			rd_mux_a.next = r5
+		elif raddr_a == 6:
+			rd_mux_a.next = r6
+		else:
+			rd_mux_a.next = r7
+	
+	# Read mux B (combinational)
+	@always_comb
+	def read_mux_b():
+		if raddr_b == 0:
+			rd_mux_b.next = r0
+		elif raddr_b == 1:
+			rd_mux_b.next = r1
+		elif raddr_b == 2:
+			rd_mux_b.next = r2
+		elif raddr_b == 3:
+			rd_mux_b.next = r3
+		elif raddr_b == 4:
+			rd_mux_b.next = r4
+		elif raddr_b == 5:
+			rd_mux_b.next = r5
+		elif raddr_b == 6:
+			rd_mux_b.next = r6
+		else:
+			rd_mux_b.next = r7
+	
+	# Registered read outputs (1-cycle latency)
+	@always(clk.posedge)
+	def read_reg():
+		rdata_a.next = rd_mux_a
+		rdata_b.next = rd_mux_b
+	
+	# Write logic
+	@always(clk.posedge)
+	def write_logic():
+		if we:
+			if waddr == 0:
+				r0.next = wdata
+			elif waddr == 1:
+				r1.next = wdata
+			elif waddr == 2:
+				r2.next = wdata
+			elif waddr == 3:
+				r3.next = wdata
+			elif waddr == 4:
+				r4.next = wdata
+			elif waddr == 5:
+				r5.next = wdata
+			elif waddr == 6:
+				r6.next = wdata
+			elif waddr == 7:
+				r7.next = wdata
+			else:
+				pass
+	
+	return instances()
 
 @container(CONTAINER_BULK)
 class Alu:
 	def __init__(self):
-		self.op	= Signal(intbv(0)[4:])
+		self.op	= Signal(intbv(0)[6:])
 		self.out = Signal(intbv(0)[32:])
+		self.lt	= Signal(bool())
 		self.z	= Signal(bool())
 
 class Dec:
@@ -190,7 +193,7 @@ class Dec:
 		g = lambda t, i : OPCODE_MAP[t].bfmap[i].size()
 		f = lambda t, i : intbv()[g(t, i):] if g(t, i) > 1 else bool()
 
-		self.opcode = Signal(f("R", "op"))
+		self.opcode = Signal(f("R", "_op_"))
 		self.rd = Signal(f("R", "rd"))
 		self.rs = Signal(f("R", "rs"))
 		self.func = Signal(f("R", "func"))
@@ -209,7 +212,7 @@ does some simple bitfield slicing"""
 	_JTYPE = OPCODE_MAP["J"].bfmap
 	
 	logic = [
-		dec.opcode.wireup (_RTYPE["op"].extract(ir)),
+		dec.opcode.wireup (_RTYPE["_op_"].extract(ir)),
 		dec.rd.wireup     (_RTYPE["rd"].extract(ir)),
 		dec.rs.wireup     (_RTYPE["rs"].extract(ir)),
 		dec.func.wireup     (_RTYPE["func"].extract(ir)),
@@ -226,9 +229,9 @@ does some simple bitfield slicing"""
 # ==========================================
 @block
 def alu(op: Signal, a: Signal, b: Signal,
-		alu : Alu.Output):
+		result: Signal.Output, zero: Signal.Output):
 	"""32-bit ALU."""
-	r = alu.out.clone()
+	r = result.clone()
 	
 	@always_comb
 	def logic():
@@ -244,9 +247,8 @@ def alu(op: Signal, a: Signal, b: Signal,
 			r.next = a
 	
 	wires = [
-		alu.z.set(r == 0),
-		alu.lt.set(a.signed() < b.signed()),
-		alu.out.wireup(r),
+		zero.set(r == 0),
+		result.wireup(r),
 	]
 	return instances()
 
@@ -267,7 +269,6 @@ def blorbmoxx(clk: ClkSignal, reset: ResetSignal,
 	ir	  = Signal(intbv(0)[16:])
 	sp	  = Addr()
 	z	  = Signal(bool())
-	lt  = Signal(bool())
 	
 	# Decoded fields
 	dec = Dec()
@@ -295,7 +296,9 @@ def blorbmoxx(clk: ClkSignal, reset: ResetSignal,
 	reg_we = Signal(bool())
 	
 	# ALU signals
-	salu = Alu()
+	alu_op	= Signal(intbv(0)[6:])
+	alu_out = Signal(intbv(0)[32:])
+	alu_z	= Signal(bool())
 	
 	# Data memory signals
 	dm_addr = Addr()
@@ -335,7 +338,7 @@ def blorbmoxx(clk: ClkSignal, reset: ResetSignal,
 	i_ram	= dmem(clk, dm_we, dm_addr, rs_val, dm_out)
 	i_regs	= regfile(clk, reg_we, rd, wb_data, rd, rd_val, rs, rs_val)
 	i_dec	= decoder(ir, dec)
-	i_alu	= alu(alu_op, rd_val, rs_val, salu)
+	i_alu	= alu(alu_op, rd_val, rs_val, alu_out, alu_z)
 	
 	# Operand muxes
 	@always_comb
@@ -349,7 +352,7 @@ def blorbmoxx(clk: ClkSignal, reset: ResetSignal,
 		elif opcode == OP_POP:
 			dm_addr.next = sp - 1
 		else:
-			dm_addr.next = rd_val + dec.func
+			dm_addr.next = (rd_val + dec.func)[dm_addr.size():]
 	
 	@always_comb
 	def wb_mux():
@@ -360,7 +363,7 @@ def blorbmoxx(clk: ClkSignal, reset: ResetSignal,
 		elif opcode == OP_LOAD or opcode == OP_POP:
 			wb_data.next = dm_out
 		else:
-			wb_data.next = salu.out
+			wb_data.next = alu_out
 	
 	wires = [
 		reg_we.set(wb_exec | wb_mem),
@@ -391,8 +394,7 @@ def blorbmoxx(clk: ClkSignal, reset: ResetSignal,
 		
 		elif state == S.EXEC:
 			if opcode == OP_ALU:
-				z.next	   = salu.z
-				lt.next	   = salu.lt
+				z.next	   = alu_z
 				state.next = S.FETCH
 			elif opcode == OP_MOV:
 				state.next = S.FETCH
@@ -407,30 +409,11 @@ def blorbmoxx(clk: ClkSignal, reset: ResetSignal,
 				if z == True:
 					pc.next = pc + imm12
 				state.next = S.FETCH
-			elif opcode == OP_JLT:
-				if lt == True:
-					pc.next = pc + imm12
-				state.next = S_FETCH
-			elif opcode == OP_JLE:
-				if (lt | zero) == True:
-					pc.next = pc + imm12
-				state.next = S_FETCH
-			elif opcode == OP_JGT:
-				if lt == Flalse and zero == False:
-					pc.next = pc + imm12
-				state.next = S_FETCH
-			elif opcode == OP_JGE:
-				if lt == False:
-					pc.next = pc + imm12
-				state.next = S_FETCH
 			elif opcode == OP_JNZ:
 				if z == False:
 					pc.next = pc + imm12
 				state.next = S.FETCH
-			elif opcode == OP_CALL:
-				# Push PC to stack, then jump
-				sp.next    = sp + 1
-				state.next = S.MEM
+
 			elif opcode == OP_LOAD or opcode == OP_STORE:
 				state.next = S.MEM
 			elif opcode == OP_PUSH or opcode == OP_POP:
@@ -458,16 +441,13 @@ def blorbmoxx(clk: ClkSignal, reset: ResetSignal,
 				xport.data.next = rs_val[8:0]
 				dm_we.next = True
 			
-			if opcode == OP_PUSH:
+			elif opcode == OP_PUSH:
 				sp.next = sp + 1
 			elif opcode == OP_POP:
 				sp.next = sp - 1
-			elif opcode == OP_CALL:
-				# Push PC to stack (use rd_val as temporary for PC)
-				# Actually, we need to push the return address (pc)
-				# For simplicity, we'll handle this differently
+			else:
 				pass
-			
+
 			if is_ld:
 				state.next = S.WB
 			else:

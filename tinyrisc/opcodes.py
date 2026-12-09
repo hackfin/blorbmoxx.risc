@@ -124,8 +124,8 @@ OPCODE_MAP = {
 OPCODES = {
     # "NOP":    {"format": "R", "opcode": OP_NOP, "operands": []},
     "MOV":    {"format": "I", "opcode": OP_MOV, "operands": ["rd", "imm9"]},
-    # "LOAD":   {"format": "R", "opcode": OP_LOAD, "operands": ["rd", "rs", "func"]},
-    # "STORE":  {"format": "R", "opcode": OP_STORE, "operands": ["rd", "rs", "func"]},
+    "LOAD":   {"format": "R", "opcode": OP_LOAD, "operands": ["rd", "rs", "func"]},
+    "STORE":  {"format": "R", "opcode": OP_STORE, "operands": ["rd", "rs", "func"]},
     "ADD":    {"format": "R", "opcode": OP_ALU, "operands": ["rd", "rs"], "func": ALU_ADD},
     "SUB":    {"format": "R", "opcode": OP_ALU, "operands": ["rd", "rs"], "func": ALU_SUB},
     "AND":    {"format": "R", "opcode": OP_ALU, "operands": ["rd", "rs"], "func": ALU_AND},
@@ -160,6 +160,7 @@ OPCODES.update({
 #    optional
 #    "CALL":  {"format": "J",  "opcode": OP_EVT, "evt": EVT_CALL,  "operands": ["label"]},
 
+    "EVT":  {"format": "X",  "opcode": OP_EVT, "operands": ["evt", "label8"]},
     "HALT":  {"format": "X",  "opcode": OP_EVT, "evt": EVT_HALT,  "operands": ["label8"]},
     "CALL":  {"format": "X",  "opcode": OP_EVT, "evt": EVT_CALL,  "operands": ["label8"]},
     "CALLR": {"format": "XR", "opcode": OP_EVT, "evt": EVT_CALLR, "operands": ["rr"]},
@@ -168,6 +169,25 @@ OPCODES.update({
     "MOVSP": {"format": "XR", "opcode": OP_EVT, "evt": EVT_MOVSP, "operands": ["rr"]},
     "ADDSP": {"format": "X",  "opcode": OP_EVT, "evt": EVT_ADDSP, "operands": ["imm8"]},
 })
+
+_OPCODES = {
+	"NOP":	  {"format": "R", "opcode": 0x0, "operands": []},
+	"MOV":	  {"format": "I", "opcode": 0x1, "operands": ["rd", "imm9"]},
+	"LOAD":   {"format": "I", "opcode": 0x2, "operands": ["rd", "rs", "imm9"]},
+	"STORE":  {"format": "R", "opcode": 0x3, "operands": ["rd", "rs", "func"]},
+	"ADD":	  {"format": "R", "opcode": 0x4, "operands": ["rd", "rs"]},
+	"SUB":	  {"format": "R", "opcode": 0x5, "operands": ["rd", "rs"]},
+	"AND":	  {"format": "R", "opcode": 0x6, "operands": ["rd", "rs"]},
+	"OR":	  {"format": "R", "opcode": 0x7, "operands": ["rd", "rs"]},
+	"LDR":	  {"format": "I", "opcode": 0x8, "operands": ["rd", "imm9"]},
+	"JMP":	  {"format": "J", "opcode": 0x9, "operands": ["label"]},
+	"JZ":	  {"format": "J", "opcode": 0xA, "operands": ["label"]},
+	"JNZ":	  {"format": "J", "opcode": 0xB, "operands": ["label"]},
+	"PUSH":   {"format": "I", "opcode": 0xC, "operands": ["rs"]},
+	"POP":	  {"format": "I", "opcode": 0xD, "operands": ["rd"]},
+	"CALL":   {"format": "J", "opcode": 0xE, "operands": ["label"]},
+	"EVT":	  {"format": "X", "opcode": 0xF, "operands": ["evt", "imm"]},
+}
 
 
 

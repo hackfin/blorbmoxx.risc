@@ -1,8 +1,8 @@
 import re
 from contextlib import contextmanager
 
-from .assembler import ExtendedAssembler, OPCODES, MACROS, AssemblerError
-from .opcodes import OPCODE_MAP
+from .assembler import ExtendedAssembler, MACROS, AssemblerError
+from .opcodes import OPCODES, OPCODE_MAP
 
 class AssemblerError(Exception):
 	pass

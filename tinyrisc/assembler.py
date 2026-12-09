@@ -2,7 +2,7 @@
 # Declarative Assembler for TinyRISC
 # ==========================================
 
-from .opcodes import OPCODE_MAP
+from .opcodes import *
 
 # ------------------------------------------
 # 2. Macro Definitions
@@ -300,7 +300,7 @@ class ExtendedAssembler(Assembler):
 				f"{ctx}: {mnemonic} expects {len(op_types)} operands, got {len(operands)}"
 			)
 		
-		kwargs = {"op": op_val}
+		kwargs = {"_op_": op_val}
 		
 		for op_type, operand in zip(op_types, operands):
 			if op_type == "rd":
